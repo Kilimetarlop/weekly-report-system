@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% block page_title %}批示提醒 · {{ site_title }}{% endblock %}
+{% block extra_head %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block layout_class %}plain{% endblock %}
+{% block header %}<header class="topbar"><span class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>{{ site_title }}</span></span></header>{% endblock %}
+{% block content %}
+<section class="card narrow query-card">
+{% if error %}
+  <h1>查不到</h1>
+  <p>{{ error }}</p>
+  <a class="button" href="{% url 'query_settings' %}">登录后重新生成</a>
+{% else %}
+  <h1>{{ person.name }} 的批示提醒</h1>
+  <p class="muted small">查询时间 {{ checked_at|date:"Y-m-d H:i" }}（刷新页面即重新查询）</p>
+  {% if feedback is not None %}
+  <h2>批示的新反馈 <span class="badge{% if feedback %} bad{% else %} ok{% endif %}">{{ feedback|length }} 条</span></h2>
+  {% if feedback %}<ul class="query-list">{% for i in feedback %}<li><b>{{ i.about }}</b><small>{{ i.from }}：{{ i.status }} · {{ i.at|date:"m-d H:i" }}</small></li>{% endfor %}</ul>{% else %}<p class="empty">没有新反馈</p>{% endif %}
+  {% endif %}
+  {% if feedback is None or pending %}
+  <h2>待反馈的批示 <span class="badge{% if pending %} bad{% else %} ok{% endif %}">{{ pending|length }} 条</span></h2>
+  {% if pending %}<ul class="query-list">{% for i in pending %}<li><b>{{ i.about }}</b><small>{{ i.from }}{% if i.type == '继续批示' %} · 继续批示{% endif %} · {{ i.at|date:"m-d H:i" }}</small></li>{% endfor %}</ul>{% else %}<p class="empty">没有待反馈的批示</p>{% endif %}
+  {% endif %}
+  <p class="muted small">这里只显示标题。看内容、回答批示请登录。</p>
+  <a class="button" href="/my/">{% if pending or feedback %}去处理（需登录）{% else %}打开周报平台{% endif %}</a>
+{% endif %}
+</section>
+{% endblock %}
+{% block footer %}{% endblock %}

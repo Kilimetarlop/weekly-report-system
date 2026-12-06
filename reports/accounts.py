@@ -142,9 +142,16 @@ def _next_order():
     return (User.objects.aggregate(m=Max('sort_order'))['m'] or 0) + 1
 
 
+SUPER = 'super'  # 新建账号表单“身份”里的“最高权限”一项（2026-11-23）；它不是 User.identity 的取值
+
+
 @transaction.atomic
 def create_member(operator, name, account, password, email='', identity=User.STUDENT, grade='', topic=''):
+    """新建一个账号（仅最高权限）。identity 为 SUPER 时建的是最高权限账号：只做管理、不交周报，年级和课题不用。"""
     access.require_super(operator)
+    as_super = identity == SUPER
+    if as_super:
+        identity, grade, topic = User.STUDENT, '', ''
     name, account, email, topic = (name or '').strip(), (account or '').strip(), (email or '').strip(), _clean_topic(topic)
     problems = _check_fields(name, account, email)
     year = None
@@ -162,8 +169,32 @@ def create_member(operator, name, account, password, email='', identity=User.STU
     problems += password_problems(password, account, name, email) if password else ['密码为空']
     if problems:
         raise RuleError('；'.join(problems))
-    user = User.objects.create_user(account, password, name=name, email=email, identity=identity, grade=year, topic=topic, sort_order=_next_order())
-    audit(operator, None, 'create_member', user, account=account, identity=identity, grade=year, topic=topic)
+    user = User.objects.create_user(account, password, name=name, email=email, identity=identity, grade=year, topic=topic, sort_order=_next_order(), is_staff=as_super)
+    if as_super:
+        audit(operator, None, 'create_super', user, account=account)
+    else:
+        audit(operator, None, 'create_member', user, account=account, identity=identity, grade=year, topic=topic)
+    return user
+
+
+@transaction.atomic
+def rename_account(operator, user, name, account):
+    """改姓名（显示名）和登录账号（仅最高权限；最高权限账号也可以改，包括自己）。
+
+    密码、身份、分组、周报、批示都不变，已登录的会话继续有效；以后用新账号登录。
+    """
+    access.require_super(operator)
+    name, account = (name or '').strip(), (account or '').strip()
+    problems = _check_fields(name, account, '')
+    if not problems and User.objects.filter(account__iexact=account).exclude(pk=user.pk).exists():
+        problems.append('这个账号已被其他人使用')
+    if problems:
+        raise RuleError('；'.join(problems))
+    old_name, old_account = user.name, user.account
+    if (name, account) != (old_name, old_account):
+        user.name, user.account = name, account
+        user.save(update_fields=['name', 'account'])
+        audit(operator, None, 'rename_account', user, old_name=old_name, old_account=old_account, name=name, account=account)
     return user
 
 

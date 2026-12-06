@@ -21,9 +21,9 @@ from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import url_has_allowed_host_and_scheme, urlsafe_base64_decode, urlsafe_base64_encode
 from django.views.decorators.http import require_POST, require_http_methods
-from . import access, accounts, dashboard, gantt, grouping, manuals, planning
+from . import access, accounts, dashboard, gantt, grouping, manuals, planning, querykey, security
 from .domain import Conflict, FIELDS, GUIDES, POINT_MAX, RuleError, SECTIONS, empty_payload, first_deadline, upgrade
-from .models import Draft, ExportJob, Group, GroupMembership, Instruction, Mail, Period, Report, ReturnEvent, Submission, Task, User
+from .models import Draft, ExportJob, Group, GroupMembership, Instruction, InstructionReceipt, Mail, Period, Report, ReturnEvent, Submission, Task, User
 from .forms import ChangeOwnPasswordForm
 from .services import active, audit, backfill, can_write, create_export, eligible, email_enabled, is_voluntary, obliged_from, period_for, queue_reminders, recent_reminders, reminder_candidates, render_mail, return_report, rows, set_exemption, site, staff, voluntary_rows, write
 
@@ -323,6 +323,19 @@ def instruction_feedback(request, instruction_id):
 
 
 @login_required
+@require_POST
+def instruction_followup(request, receipt_id):
+    """原批示人在某位收件人的对话里继续批示（不限轮数）。"""
+    receipt = get_object_or_404(InstructionReceipt.objects.select_related('user'), pk=receipt_id)
+    try:
+        planning.follow_up(request.user, receipt, request.POST.get('text'))
+        messages.success(request, f'已继续批示，{receipt.user.name}会在首页看到。')
+    except RuleError as error:
+        messages.error(request, f'没有发送：{error}')
+    return back(request)
+
+
+@login_required
 def instruction_list(request):
     """批示记录（最高权限）：全部批示及每位收件人的反馈；上方是还没看过的新反馈。"""
     access.require_super(request.user)
@@ -517,7 +530,13 @@ def members(request):
                 if action == 'create':
                     user = accounts.create_member(request.user, request.POST.get('name', ''), request.POST.get('account', ''), request.POST.get('password', ''), request.POST.get('email', ''),
                                                   request.POST.get('identity') or User.STUDENT, request.POST.get('grade', ''), request.POST.get('topic', ''))
-                    messages.success(request, f'已创建账号 {user.account}（{user.tag or "学生"}）；请把账号和密码告知本人。')
+                    messages.success(request, f'已创建账号 {user.account}（{"最高权限" if user.is_staff else user.tag or "学生"}）；请把账号和密码告知本人。')
+                elif action == 'rename':
+                    target = get_object_or_404(User, pk=request.POST.get('user'))
+                    old_account = target.account
+                    user = accounts.rename_account(request.user, target, request.POST.get('name', ''), request.POST.get('account', ''))
+                    moved = '' if user.account == old_account else f'；登录账号由 {old_account} 改为 {user.account}，密码不变，以后用新账号登录'
+                    messages.success(request, f'已保存 {user.name} 的姓名和账号{moved}。')
                 elif action == 'identity':
                     target = get_object_or_404(User, pk=request.POST.get('user'))
                     was_teacher = target.is_teacher
@@ -630,6 +649,87 @@ def password_change(request):
         messages.success(request, '密码已修改。')
         return redirect('home')
     return render(request, 'form.html', {'form': form, 'title': '修改密码'})
+
+
+@login_required
+def query_settings(request):
+    """批示提醒：本人生成查询链接 / 密钥，给微信里点开看、或交给 OpenClaw 等程序定期查询（2026-12-06）。"""
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'issue':
+            had = querykey.key_of(request.user)
+            querykey.issue(request.user)
+            messages.success(request, '已重新生成，旧的链接和密钥不能再用了。' if had else '已生成。')
+        elif action == 'revoke':
+            querykey.revoke(request.user)
+            messages.success(request, '已关闭，原来的链接和密钥不能再用了。')
+        return redirect('query_settings')
+    key = querykey.key_of(request.user)
+    base = _site_url(request)
+    context = {'key': key, 'api': f'{base}/api/pending'}
+    if key:
+        context.update(link=f'{base}/q/{key.secret}/', preview=querykey.status(request.user, base_url=base),
+                       curl=f'curl -s -H "Authorization: Bearer {key.secret}" "{base}/api/pending"',
+                       skill=querykey.skill_text(request.user, key.secret, base))
+    return render(request, 'query_settings.html', context)
+
+
+@login_required
+def query_skill(request):
+    """下载给 OpenClaw 的 SKILL.md（已填好本人的密钥）。"""
+    key = querykey.key_of(request.user)
+    if key is None:
+        raise Http404
+    response = HttpResponse(querykey.skill_text(request.user, key.secret, _site_url(request)), content_type='text/markdown; charset=utf-8')
+    response['Content-Disposition'] = 'attachment; filename="SKILL.md"'
+    return response
+
+
+def _query_user(request, secret):
+    """查询链接和接口共用：返回 (本人, None) 或 (None, (状态码, 说明))。"""
+    if security.query_blocked(request):
+        return None, (429, '查询失败次数过多，请 10 分钟后再试。')
+    user = querykey.find(secret)
+    if user is None:
+        security.query_failed(request)
+        return None, (401, '查询密钥无效或已作废：请登录周报平台，在左下角“批示提醒”里重新生成。')
+    if security.query_over_limit(user):
+        return None, (429, '查询太频繁，请 10 分钟后再试（每 30 分钟查一次就够了）。')
+    return user, None
+
+
+@require_http_methods(['GET'])
+def api_pending(request):
+    """接口：GET /api/pending，Authorization: Bearer <密钥>（或 ?key=<密钥>），可选 since=上次的 checked_at。只给条数和标题。"""
+    header = request.headers.get('Authorization', '')
+    secret = header[7:].strip() if header[:7].lower() == 'bearer ' else request.GET.get('key', '')
+    user, error = _query_user(request, secret)
+    if error is None:
+        try:
+            since = querykey.parse_since(request.GET.get('since'))
+        except ValueError as exc:
+            error = (400, str(exc))
+    if error:
+        response = JsonResponse({'error': error[1]}, status=error[0], json_dumps_params={'ensure_ascii': False})
+        if error[0] == 429:
+            response['Retry-After'] = str(security.WINDOW_SECONDS)
+        if error[0] == 401:
+            response['WWW-Authenticate'] = 'Bearer'
+        return response
+    return JsonResponse(querykey.status(user, since, base_url=_site_url(request)), json_dumps_params={'ensure_ascii': False, 'indent': 2})
+
+
+@require_http_methods(['GET'])
+def query_page(request, secret):
+    """查询链接 /q/<密钥>/：不用登录，微信里点开看有几条待反馈和它们的标题。"""
+    user, error = _query_user(request, secret)
+    if error:
+        response = render(request, 'query.html', {'error': error[1]}, status=429 if error[0] == 429 else 404)
+    else:
+        response = render(request, 'query.html', {'person': user, 'pending': querykey.pending_items(user), 'checked_at': timezone.now(),
+                                                  'feedback': querykey.feedback_items(user) if user.is_staff else None})
+    response['X-Robots-Tag'] = 'noindex, nofollow'
+    return response
 
 
 @login_required

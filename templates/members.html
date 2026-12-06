@@ -3,7 +3,7 @@
   <div>
     <p class="eyebrow">仅最高权限</p>
     <h1>成员管理</h1>
-    <p class="muted">共 {{ users|length }} 个账号。身份标签如“2023级硕士”“2023级博士”“老师”；老师周报选填、不计入提交率。批量加人：点“批量导入”粘贴表格，或“下载成员表”改好后再导入（增量）。{% if not edit_mode %}单个新建、改身份年级课题、重置密码、排序和停用请点“进入编辑”。{% endif %}</p>
+    <p class="muted">共 {{ users|length }} 个账号。身份标签如“2023级硕士”“2023级博士”“老师”；老师周报选填、不计入提交率。批量加人：点“批量导入”粘贴表格，或“下载成员表”改好后再导入（增量）。{% if not edit_mode %}单个新建、改名、改身份年级课题、重置密码、排序和停用请点“进入编辑”。{% endif %}</p>
   </div>
   <div class="head-actions"><a class="button" href="{% url 'member_import' %}">批量导入</a><a class="button secondary" href="{% url 'member_roster' %}">下载成员表</a>{% include '_mode_toggle.html' %}</div>
 </div>
@@ -16,13 +16,13 @@
     <label>姓名<input name="name" maxlength="150" required></label>
     <label>账号（登录用，不区分大小写，不能含空格）<input name="account" maxlength="150" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
     <label>密码<input name="password" autocomplete="new-password" required></label>
-    <label>身份<select name="identity">{% for value, label in identities %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+    <label>身份<select name="identity">{% for value, label in identities %}<option value="{{ value }}">{{ label }}</option>{% endfor %}<option value="super">最高权限（只做管理、不交周报）</option></select></label>
     <label>年级（入学年份，硕士、博士必填）<input name="grade" inputmode="numeric" maxlength="5" placeholder="如 2024"></label>
     <label>课题名称（选填）<input name="topic" maxlength="200"></label>
     <label>邮箱（选填）<input name="email" type="email"></label>
     <button>创建账号</button>
   </form>
-  <p class="muted small">创建后把账号和密码当面或私下告知本人；分组和组长在“<a href="{% url 'groups' %}">分组管理</a>”里设置。</p>
+  <p class="muted small">身份选“最高权限”时建的是管理账号，年级和课题不用填。创建后把账号和密码当面或私下告知本人；分组和组长在“<a href="{% url 'groups' %}">分组管理</a>”里设置。</p>
 </section>
 
 <section class="card">
@@ -38,7 +38,7 @@
     <tbody>
     {% for u in users %}<tr>
       <td>{{ u.pk }}</td>
-      <td>{% if u.is_staff %}{{ u.name }}{% else %}<a href="{% url 'person' u.pk %}">{{ u.name }}</a>{% endif %}<small>{{ u.account }}{% if u.email %} · {{ u.email }}{% endif %}</small>{% if u.is_staff %}<small>最高权限（只做管理、不交周报）</small>{% endif %}</td>
+      <td>{% if u.is_staff %}{{ u.name }}{% else %}<a href="{% url 'person' u.pk %}">{{ u.name }}</a>{% endif %}<small>{{ u.account }}{% if u.email %} · {{ u.email }}{% endif %}</small>{% if u.is_staff %}<small>最高权限（只做管理、不交周报）</small>{% endif %}{% if edit_mode %}<details class="drawer rename"><summary>改名</summary><form method="post" class="rename-form">{% csrf_token %}<input type="hidden" name="action" value="rename"><input type="hidden" name="user" value="{{ u.pk }}"><label>姓名<input name="name" value="{{ u.name }}" maxlength="150" required></label><label>登录账号<input name="account" value="{{ u.account }}" maxlength="150" autocomplete="off" autocapitalize="none" spellcheck="false" required></label><button class="secondary small">保存</button><small class="muted">密码不变；改了账号就用新账号登录</small></form></details>{% endif %}</td>
       <td class="identity-cell">{% if u.is_staff %}<span class="muted">—</span>{% else %}
         {% if u.tag %}<span class="badge tag">{{ u.tag }}</span>{% else %}学生{% endif %}{% if u.topic and not edit_mode %}<small>{{ u.topic }}</small>{% endif %}
         {% if edit_mode %}<form method="post" class="identity-form" data-identity-was="{{ u.identity }}" data-name="{{ u.name }}">{% csrf_token %}<input type="hidden" name="action" value="identity"><input type="hidden" name="user" value="{{ u.pk }}"><select name="identity" aria-label="{{ u.name }}的身份">{% for value, label in identities %}<option value="{{ value }}"{% if value == u.identity %} selected{% endif %}>{{ label }}</option>{% endfor %}</select><input name="grade" value="{{ u.grade|default_if_none:'' }}" inputmode="numeric" maxlength="5" placeholder="年级" title="入学年份，如 2023；硕士、博士必填，老师不填" aria-label="{{ u.name }}的年级（入学年份）"><input name="topic" class="topic-input" value="{{ u.topic }}" maxlength="200" placeholder="课题名称" aria-label="{{ u.name }}的课题名称"><button class="secondary small">保存</button></form>{% endif %}

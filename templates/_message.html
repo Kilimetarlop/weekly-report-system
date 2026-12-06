@@ -1,0 +1,6 @@
+<li class="msg{% if not m.is_reply %} msg-followup{% endif %}">
+  <span class="msg-who">{{ m.author.name }}{% if not m.is_reply %} · 继续批示{% endif %}</span>
+  {% if m.status %}<span class="badge {% if m.status == 'done' %}ok{% elif m.status == 'blocked' %}bad{% else %}info{% endif %}">{{ m.get_status_display }}</span>{% endif %}
+  {% if m.text %}<span class="msg-text">{{ m.text|linebreaksbr }}</span>{% endif %}
+  <span class="muted small">{{ m.created_at|date:'m-d H:i' }}</span>
+</li>

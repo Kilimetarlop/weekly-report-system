@@ -12,6 +12,12 @@
     </div>
     {% if r.note %}<p class="feedback-note">{{ r.note }}</p>{% endif %}
     <p class="muted small">原批示：{{ r.instruction.text|truncatechars:80 }}</p>
+    <details class="drawer"><summary>继续批示</summary>
+      <form method="post" action="{% url 'instruction_followup' r.pk %}" class="feedback-form">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <textarea name="text" maxlength="2000" rows="2" required placeholder="继续批示，{{ r.user.name }}会在首页看到" aria-label="继续批示"></textarea>
+        <div class="feedback-buttons"><button class="small">发送</button></div>
+      </form>
+    </details>
   </div>
   {% endfor %}
 </section>

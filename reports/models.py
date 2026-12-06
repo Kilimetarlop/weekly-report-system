@@ -314,3 +314,32 @@ class InstructionReceipt(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['instruction', 'user'], name='one_receipt_per_user')]
+
+
+class QueryKey(models.Model):
+    """个人查询密钥（2026-12-06）：不登录也能查自己有没有待反馈的批示（最高权限查的是批示的新反馈）。
+
+    同一个密钥给两处用：微信里能打开的查询链接 /q/<密钥>/，和给 OpenClaw 等程序定期调用的 /api/pending。
+    只给条数和标题，不给批示正文；每人最多一个，重新生成即作废旧的。
+    """
+    user = models.OneToOneField(User, on_delete=models.CASCADE, primary_key=True, related_name='query_key')
+    secret = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+
+class InstructionMessage(models.Model):
+    """批示对话的一轮（2026-11-23）：收件人的回答（带状态），或原批示人的继续批示（status 为空）。
+
+    每位收件人单独一串，只有批示人和这位收件人能看到；不限轮数，写后不能修改。
+    InstructionReceipt 上的 status / note / responded_at 始终是最新一次回答，供计数和“新反馈”使用。
+    本表之前的反馈只存在 InstructionReceipt 上，显示时当作第一轮，下一次有人回复时补记进来。
+    """
+    receipt = models.ForeignKey(InstructionReceipt, on_delete=models.CASCADE, related_name='messages')
+    author = models.ForeignKey(User, on_delete=models.PROTECT, related_name='+')
+    status = models.CharField(max_length=10, choices=InstructionReceipt.FEEDBACK, blank=True)
+    text = models.TextField(blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['created_at', 'pk']

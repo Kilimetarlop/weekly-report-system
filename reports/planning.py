@@ -4,11 +4,11 @@
 from datetime import date
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from . import access
 from .domain import RuleError
-from .models import Group, GroupMembership, Instruction, InstructionReceipt, Period, Task, User
+from .models import Group, GroupMembership, Instruction, InstructionMessage, InstructionReceipt, Period, Task, User
 from .services import active, audit
 
 EARLIEST, LATEST = date(2000, 1, 1), date(2100, 12, 31)
@@ -200,9 +200,15 @@ def create_instruction(operator, target, text, member=None, period=None, task=No
 FEEDBACK_LABELS = dict(InstructionReceipt.FEEDBACK)
 
 
+def _keep_old_feedback(receipt):
+    """对话表之前的反馈只存在收件记录上；第一次往下接时先补记成第一轮，免得被新回答盖掉。"""
+    if receipt.status and not receipt.messages.exists():
+        InstructionMessage.objects.create(receipt=receipt, author_id=receipt.user_id, status=receipt.status, text=receipt.note, created_at=receipt.responded_at or receipt.instruction.created_at)
+
+
 @transaction.atomic
 def respond(user, instruction, status, note=''):
-    """收件人给批示人的反馈：已知悉 / 已落实 / 有困难，可附说明；可以修改，修改后批示人会再次看到“新反馈”。"""
+    """收件人回答批示：已知悉 / 已落实 / 有困难，可附说明。每次回答都追加到对话里（不限轮数），批示人会看到“新反馈”。"""
     if status not in FEEDBACK_LABELS:
         raise RuleError('请选择反馈：已知悉、已落实或有困难')
     note = (note or '').strip()
@@ -212,11 +218,51 @@ def respond(user, instruction, status, note=''):
     if receipt is None or instruction.withdrawn_at:
         raise PermissionDenied
     now = timezone.now()
+    _keep_old_feedback(receipt)
+    InstructionMessage.objects.create(receipt=receipt, author=user, status=status, text=note, created_at=now)
     receipt.status, receipt.note, receipt.responded_at, receipt.seen_by_author = status, note, now, False
     receipt.read_at = receipt.read_at or now
     receipt.save()
     audit(user, instruction.period, 'instruction_feedback', instruction, status=status)
     return receipt
+
+
+@transaction.atomic
+def follow_up(operator, receipt, text):
+    """原批示人在某位收件人的对话里继续批示；这条批示回到收件人的“待反馈的批示”。"""
+    access.require_super(operator)
+    receipt = InstructionReceipt.objects.select_for_update().select_related('instruction').get(pk=receipt.pk)
+    instruction = receipt.instruction
+    if instruction.author_id != operator.pk or instruction.withdrawn_at:
+        raise PermissionDenied
+    text = (text or '').strip()
+    if not text:
+        raise RuleError('批示内容不能为空')
+    if len(text) > 2000:
+        raise RuleError('批示不能超过 2000 字')
+    _keep_old_feedback(receipt)
+    InstructionMessage.objects.create(receipt=receipt, author=operator, text=text)
+    receipt.read_at, receipt.seen_by_author = None, True  # 批示人回过了，就不再算“新反馈”
+    receipt.save(update_fields=['read_at', 'seen_by_author'])
+    audit(operator, instruction.period, 'instruction_followup', instruction, recipient=receipt.user_id)
+    return receipt
+
+
+def attach_threads(receipts):
+    """给每个收件记录附上对话 thread（旧反馈当作第一轮）和 awaiting：还在等收件人回答。"""
+    receipts = list(receipts)
+    found = {}
+    for message in InstructionMessage.objects.filter(receipt__in=receipts).select_related('author'):
+        found.setdefault(message.receipt_id, []).append(message)
+    for receipt in receipts:
+        thread = found.get(receipt.pk, [])
+        if not thread and receipt.status:
+            thread = [InstructionMessage(receipt=receipt, author=receipt.user, status=receipt.status, text=receipt.note, created_at=receipt.responded_at)]
+        for message in thread:
+            message.is_reply = message.author_id == receipt.user_id
+        receipt.thread = thread
+        receipt.awaiting = not thread or not thread[-1].is_reply
+    return receipts
 
 
 @transaction.atomic
@@ -230,10 +276,15 @@ def mark_read(user, instruction):
 
 
 def my_instructions(user, limit=30):
-    """收件人看到的批示（未撤回），附上自己的收件记录 my_receipt；新的在前。"""
+    """收件人看到的批示（未撤回），附上自己的收件记录 my_receipt 和对话。
+
+    待反馈的（含有新的继续批示的旧批示）全部列出，新的在前；已反馈的按最近回答排，最多 limit 条。
+    """
     result = []
-    receipts = InstructionReceipt.objects.filter(user=user, instruction__withdrawn_at__isnull=True).select_related('instruction', 'instruction__author', 'instruction__period', 'instruction__task', 'instruction__group', 'instruction__member').order_by('-instruction__created_at')[:limit]
-    for receipt in receipts:
+    base = InstructionReceipt.objects.filter(user=user, instruction__withdrawn_at__isnull=True).select_related('user', 'instruction', 'instruction__author', 'instruction__period', 'instruction__task', 'instruction__group', 'instruction__member')
+    unread = list(base.filter(read_at__isnull=True).order_by('-instruction__created_at'))
+    done = list(base.filter(read_at__isnull=False).order_by(F('responded_at').desc(nulls_last=True), '-instruction__created_at')[:limit])
+    for receipt in attach_threads(unread + done):
         instruction = receipt.instruction
         instruction.my_receipt = receipt
         result.append(instruction)
@@ -285,7 +336,7 @@ def with_read_counts(instructions):
     """给每条批示附上 read / total（最高权限查看已读情况用）和未读者姓名。"""
     instructions = list(instructions)
     receipts = {}
-    for receipt in InstructionReceipt.objects.filter(instruction__in=instructions).select_related('user'):
+    for receipt in attach_threads(InstructionReceipt.objects.filter(instruction__in=instructions).select_related('user')):
         receipts.setdefault(receipt.instruction_id, []).append(receipt)
     for item in instructions:
         mine = receipts.get(item.pk, [])

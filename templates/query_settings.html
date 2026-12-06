@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block page_title %}批示提醒 · {{ site_title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>批示提醒</h1><p class="muted">不用登录，也能查自己有没有{% if user.is_staff %}批示收到新反馈{% else %}待反馈的批示{% endif %}。只显示条数和标题，不显示批示内容；回答批示仍要登录。</p></div>
+</div>
+
+{% if not key %}
+<section class="card query-start">
+  <p>生成后会得到一个<b>只属于你的查询链接</b>：</p>
+  <ul>
+    <li>发到微信“文件传输助手”，以后点开就能看到；</li>
+    <li>或者交给 OpenClaw 等助手定期查询，有新批示时提醒你。</li>
+  </ul>
+  <form method="post">{% csrf_token %}<input type="hidden" name="action" value="issue"><button>生成我的查询链接</button></form>
+</section>
+{% else %}
+<section class="card">
+  <h2>① 在微信里查看</h2>
+  <p>把链接发到微信“文件传输助手”，想看时点开；也可以打开后设为浮窗或收藏。</p>
+  <div class="copy-row"><input id="query-link" value="{{ link }}" readonly aria-label="我的查询链接"><button type="button" class="secondary" data-copy="#query-link" data-copied="已复制" hidden>复制链接</button></div>
+  <p class="muted small">现在：{% if user.is_staff %}{{ preview.feedback }} 条新反馈{% if preview.pending %}，{{ preview.pending }} 条待反馈{% endif %}{% else %}{{ preview.pending }} 条待反馈{% endif %} · <a href="{{ link }}" target="_blank" rel="noopener">打开看看</a></p>
+</section>
+
+<section class="card">
+  <h2>② 交给 OpenClaw 定期查询</h2>
+  <ol class="query-steps">
+    <li>下载 <b>SKILL.md</b>（已填好你的密钥），或复制它的内容。</li>
+    <li>发给 OpenClaw，说：<q>把这个装成 skill，每 30 分钟查一次，有新的批示就提醒我。</q></li>
+  </ol>
+  <div class="credentials-actions">
+    <a class="button" href="{% url 'query_skill' %}" download>下载 SKILL.md</a>
+    <button type="button" class="secondary" data-copy="#skill-text" data-copied="已复制，可以粘贴给 OpenClaw" hidden>复制 SKILL.md 内容</button>
+  </div>
+  <textarea id="skill-text" class="offscreen" readonly tabindex="-1" aria-hidden="true">{{ skill }}</textarea>
+  <details class="query-api">
+    <summary>接口说明（自己写程序或脚本用）</summary>
+    <p>地址：<code>{{ api }}</code>（GET）<br>密钥放在请求头：<code>Authorization: Bearer {{ key.secret }}</code></p>
+    <pre>{{ curl }}</pre>
+    <p>返回 JSON：<code>pending</code> 待反馈条数、<code>items</code> 每条的标题和批示人{% if user.is_staff %}、<code>feedback</code> 新反馈条数{% endif %}、<code>message</code> 写好的提醒文字。
+      把上次返回的 <code>checked_at</code> 作为 <code>since</code> 参数传回来，<code>notify</code> 就只在出现新批示时为 true。10 分钟最多查 60 次。</p>
+  </details>
+</section>
+
+<section class="card">
+  <h2>保管好链接</h2>
+  <p>链接和密钥相当于“只读通行证”：谁拿到都能看到你的批示标题（看不到内容，也不能操作）。不小心发错了，就点“重新生成”，旧的立即失效。</p>
+  <p class="muted small">生成于 {{ key.created_at|date:"Y-m-d H:i" }} · {% if key.last_used_at %}最近一次被查询：{{ key.last_used_at|date:"Y-m-d H:i" }}{% else %}还没有被查询过{% endif %}</p>
+  <div class="credentials-actions">
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="issue"><button class="secondary">重新生成（旧的作废）</button></form>
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="revoke"><button class="secondary">关闭</button></form>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

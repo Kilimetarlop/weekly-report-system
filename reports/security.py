@@ -60,6 +60,24 @@ def clear_login_lock(account):
         cursor.execute('DELETE FROM reports_throttle WHERE key = %s', [_account_key(account)])
 
 
+# 批示提醒的查询链接和接口（GET，不经过下面的中间件）：
+# 同一来源 10 分钟内用错密钥 20 次就暂停查询（防猜密钥）；同一个密钥 10 分钟最多查 60 次（每 30 分钟查一次绰绰有余）。
+QUERY_BAD_LIMIT = 20
+QUERY_KEY_LIMIT = 60
+
+
+def query_blocked(request):
+    return _count(_key('query-bad', client_ip(request))) >= QUERY_BAD_LIMIT
+
+
+def query_failed(request):
+    _add(_key('query-bad', client_ip(request)))
+
+
+def query_over_limit(user):
+    return _add(_key('query-key', str(user.pk))) > QUERY_KEY_LIMIT
+
+
 def _too_many(request, text):
     response = render(request, 'message.html', {'text': text}, status=429)
     response['Retry-After'] = str(WINDOW_SECONDS)

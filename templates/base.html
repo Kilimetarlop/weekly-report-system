@@ -43,6 +43,7 @@
   <div class="sidebar-foot">
     <div class="who"><b>{{ user.name }}</b><small>{{ role_label }}</small></div>
     <a href="{% url 'help' %}" class="{% if name == 'help' %}active{% endif %}">使用说明</a>
+    <a href="{% url 'query_settings' %}" class="{% if name == 'query_settings' %}active{% endif %}">批示提醒</a>
     <a href="{% url 'password_change' %}" class="{% if name == 'password_change' %}active{% endif %}">修改密码</a>
     <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="link">退出</button></form>
   </div>

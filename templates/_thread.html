@@ -1,0 +1,5 @@
+{# 一位收件人和批示人的对话（2026-11-23）：较早的折叠，最近 3 条直接显示 #}
+{% with earlier=thread|slice:":-3" latest=thread|slice:"-3:" %}
+{% if earlier %}<details class="thread-more"><summary>前面还有 {{ earlier|length }} 条</summary><ol class="thread">{% for m in earlier %}{% include '_message.html' %}{% endfor %}</ol></details>{% endif %}
+<ol class="thread">{% for m in latest %}{% include '_message.html' %}{% endfor %}</ol>
+{% endwith %}
