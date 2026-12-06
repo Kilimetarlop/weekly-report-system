@@ -68,3 +68,5 @@ Python 3.12 · Django 5.2 · PostgreSQL 17 · Gunicorn · Caddy（可选）· Li
 Copyright (c) 2026 Kilimetarlop。
 
 本软件按 [PolyForm Strict License 1.0.0](LICENSE) 提供。需要商业使用、修改或再分发授权，请通过 GitHub 联系著作权人。
+
+本仓库只接受受邀协作者的修改，参与方式见 [CONTRIBUTING.md](CONTRIBUTING.md)；其他人欢迎在 Issues 里反馈问题。
